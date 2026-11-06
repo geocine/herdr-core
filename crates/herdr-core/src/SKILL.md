@@ -310,17 +310,21 @@ paths start at your current folder. Prefer explicit paths for remote work.
   A local `DISPLAY` or `WAYLAND_DISPLAY` is left out only when its socket is
   missing or refuses connections. Host displays (including SSH forwarding) stay as they are.
   A missing `XAUTHORITY` file does not remove a display.
-- `hc keep <t>` (or `run --keep`) brings back a lost terminal in place.
-  It uses the running program's OSC 7577 resume command when available,
-  and starts a shell otherwise. Windows resume requires PowerShell.
-  Resume requires an unelevated core and a private state directory. On Windows the state directory must be inside the user profile.
+- `hc keep <t>` (or `run --keep`) brings back a lost terminal in place,
+  never rerunning a task. It starts in its last folder, under its saved
+  screen (saved every 30 s while it prints). It runs the program's OSC 7577
+  resume command when it reported one. Otherwise, if Claude Code, Codex or
+  OpenCode was running, the shell starts it in its resume mode
+  (`claude --continue`, `codex resume --last`, `opencode --continue`;
+  `resume_agents = false` in config.toml turns that off); else a shell.
+  OSC 7577 resume requires an unelevated core and a private state directory;
+  on Windows it requires PowerShell and a state directory inside the user profile.
   Windows passes the resolved program path as `argv[0]`.
   On Windows a program started as the terminal's first process comes back inside PowerShell from its second resume on.
   `hc keep <t> --off` disables recovery. Signal death
   without an exit code is loss too. When a signal ends the terminal's first process while its holder is healthy,
   SIGHUP and SIGTERM keep that process's resume command. Other signals clear it.
-  After a grace delay, recovery runs on
-  every OS, including after a host shutdown. On macOS, shutdown warnings
+  After a grace delay, recovery runs on  every OS, including after a host shutdown. On macOS, shutdown warnings
   preserve kept programs even if they catch a signal and exit with a code;
   on Linux, systemd stops the core before its holders. Ordinary exits and
   explicit kills remain final. Set `restore_screen = true` in
