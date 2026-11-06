@@ -315,7 +315,8 @@ paths start at your current folder. Prefer explicit paths for remote work.
   screen (saved every 30 s while it prints). It runs the program's OSC 7577
   resume command when it reported one. Otherwise, if Claude Code, Codex or
   OpenCode was running, the shell starts it in its resume mode
-  (`claude --continue`, `codex resume --last`, `opencode --continue`;
+  (Claude Code: its own conversation, `claude --resume <id>`, read from
+  `~/.claude/sessions/<pid>.json`; `codex resume --last`; `opencode --continue`;
   `resume_agents = false` in config.toml turns that off); else a shell.
   OSC 7577 resume requires an unelevated core and a private state directory;
   on Windows it requires PowerShell and a state directory inside the user profile.
@@ -324,7 +325,8 @@ paths start at your current folder. Prefer explicit paths for remote work.
   `hc keep <t> --off` disables recovery. Signal death
   without an exit code is loss too. When a signal ends the terminal's first process while its holder is healthy,
   SIGHUP and SIGTERM keep that process's resume command. Other signals clear it.
-  After a grace delay, recovery runs on  every OS, including after a host shutdown. On macOS, shutdown warnings
+  After a grace delay, recovery runs on
+  every OS, including after a host shutdown. On macOS, shutdown warnings
   preserve kept programs even if they catch a signal and exit with a code;
   on Linux, systemd stops the core before its holders. Ordinary exits and
   explicit kills remain final. Set `restore_screen = true` in
