@@ -190,7 +190,7 @@ impl Core {
             let mut screen = match saved {
                 Some(mut screen) => {
                     screen.resize(t.cols, t.rows);
-                    crate::revive::mark_restored(&mut screen, t.rows);
+                    crate::revive::keep_restored(&mut screen, t.rows);
                     t.screen = "inexact".into();
                     screen
                 }
