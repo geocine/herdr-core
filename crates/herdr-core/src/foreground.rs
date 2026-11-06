@@ -205,6 +205,12 @@ impl Core {
                 if let Some(f) = &now {
                     t.last_cwd = Some(f.cwd.clone());
                 }
+                // The agent to resume if this terminal is lost; a shutdown ending the agent first keeps it.
+                match now.as_ref().and_then(crate::revive::command) {
+                    Some(cmd) => t.revive = Some(cmd),
+                    None if !crate::platform::host_shutdown_in_progress() => t.revive = None,
+                    None => {}
+                }
                 t.foreground = now.clone();
                 if change.is_some() || foreground_changed {
                     self.save_soon();

@@ -31,6 +31,48 @@ const RESTORED: &[u8] = b"\x1b[0m\r\n\x1b[2m-- the program above ended; this is 
 const RESUMING: &[u8] = b"\x1b[0m\r\n\x1b[2m-- the program above ended; starting it again --\x1b[0m\r\n";
 
 impl Core {
+    /// Saves each kept terminal's screen every 30 s when it printed since (in a pause), so
+    /// one lost with its machine (a reboot) comes back with its history.
+    pub(crate) async fn keep_screens(self: Arc<Self>) {
+        let mut saved: std::collections::HashMap<u32, u64> = std::collections::HashMap::new();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            let due: Vec<(u32, u64, Vec<u8>)> = {
+                let st = self.lock();
+                saved.retain(|id, _| st.screens.contains_key(id));
+                st.screens
+                    .iter()
+                    .filter(|(id, _)| st.reg.terminals.get(id).is_some_and(|t| t.keep && t.is_live()))
+                    // Between bursts only: a printing agent is never held up, and is saved when it pauses.
+                    .filter(|(id, _)| {
+                        st.last_output.get(id).is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2))
+                    })
+                    .filter_map(|(id, screen)| {
+                        let seq = st.output_seq.get(id).copied().unwrap_or(0);
+                        (saved.get(id) != Some(&seq)).then(|| screen.snapshot().map(|snap| (*id, seq, snap))).flatten()
+                    })
+                    .collect()
+            };
+            for (id, seq, snap) in due {
+                // Written aside, then moved in only while the terminal still runs here:
+                // a finished one's final screen (saved under the lock) is never replaced.
+                let path = self.snapshot_path(id);
+                let aside = path.with_extension("kept");
+                if std::fs::create_dir_all(path.parent().expect("screens dir")).is_err()
+                    || std::fs::write(&aside, &snap).is_err()
+                {
+                    continue;
+                }
+                let st = self.lock();
+                if st.screens.contains_key(&id) && std::fs::rename(&aside, &path).is_ok() {
+                    saved.insert(id, seq);
+                } else {
+                    let _ = std::fs::remove_file(&aside);
+                }
+            }
+        }
+    }
+
     pub(crate) fn spawn_failed(&self, st: &mut crate::runtime::State, id: u32) {
         let t = st.reg.terminals.get_mut(&id).expect("failed spawn");
         if let Some(resume) = t.resume.take() {
@@ -60,10 +102,10 @@ impl Core {
             let _ = writeln!(io::stderr(), "core: kept terminals waiting for a holder: {e}");
             return;
         }
-        let (shell, restore_screen) = match crate::config::load(&self.paths.config)
-            .and_then(|settings| settings.shell().map(|shell| (shell, settings.restore_screen.unwrap_or(false))))
-        {
-            Ok(settings) => settings,
+        let config = crate::config::load(&self.paths.config);
+        let resume_agents = config.as_ref().is_ok_and(|c| c.resume_agents());
+        let shell = match config.and_then(|settings| settings.shell()) {
+            Ok(shell) => shell,
             Err(e) => {
                 let _ = writeln!(io::stderr(), "core: kept terminals waiting for a shell: {}", e.message);
                 return;
@@ -100,15 +142,20 @@ impl Core {
                 .unwrap_or_else(|| {
                     env.get("HOME").or_else(|| env.get("USERPROFILE")).cloned().unwrap_or_else(|| "/".into())
                 });
+            // What a lost terminal comes back to: the command its program said resumes it
+            // (OSC 7577, its own word), else a known agent's resume mode inside the shell, else the shell.
             let mut resume = crate::resume::Resume::new(&self.paths.state);
             let attempt = t
                 .resume
                 .take()
                 .filter(|_| resume.is_some())
                 .and_then(|old| old.prepare(&self.paths.state, id, &shell, &cwd));
+            let revive = t.revive.take().filter(|_| resume_agents);
             let (launch, argv, cwd) = match attempt {
                 Some((file, argv, cwd)) => (Some(file), argv, cwd),
-                None => (None, shell.clone(), cwd),
+                None => {
+                    (None, revive.and_then(|cmd| crate::revive::launch(&shell, &cmd)).unwrap_or_else(|| shell.clone()), cwd)
+                }
             };
             let resuming = launch.is_some();
             let (env, scope) = crate::api::terminal_env(&self, id, &cwd, env, resume.as_ref());
@@ -119,7 +166,7 @@ impl Core {
             t.resume = resume;
             t.scope = Some(scope);
             t.holder = Some(instance);
-            t.argv = shell.clone();
+            t.argv = if resuming { shell.clone() } else { argv.clone() };
             t.cwd = cwd.clone();
             t.template = None;
             t.reported = false;
@@ -135,25 +182,21 @@ impl Core {
             t.stop = None;
             t.paste_gap_ms = None;
             let spawn = proto::Spawn { argv, env, cwd, cols: t.cols, rows: t.rows };
-            let identity = t.identity.clone();
-            if !restore_screen {
-                let _ = std::fs::remove_file(self.snapshot_path(id));
-            }
-            // A retry after a failed spawn keeps the screen the first try built.
-            let mut screen = st.screens.remove(&id).filter(|_| restore_screen).unwrap_or_else(|| {
-                let mut screen = ghostty_vt::Terminal::new(spawn.cols, spawn.rows, self.history_bytes());
-                if restore_screen && let Some(old) = self.take_saved_screen(id) {
-                    screen.write(&old.replay());
-                    screen.write(if resuming { RESUMING } else { RESTORED });
-                    // ConPTY paints a new console from the top left: move what was there into history.
-                    if cfg!(windows) {
-                        screen.write(&b"\n".repeat(spawn.rows as usize));
-                        screen.write(b"\x1b[H");
-                    }
+            // The screen as it was last saved (scrollback and all), marked, else a fresh one.
+            let saved = std::fs::read(self.snapshot_path(id))
+                .ok()
+                .and_then(|bytes| ghostty_vt::Terminal::restore(&bytes, self.history_bytes()));
+            let t = st.reg.terminals.get_mut(&id).expect("pending");
+            let mut screen = match saved {
+                Some(mut screen) => {
+                    screen.resize(t.cols, t.rows);
+                    crate::revive::mark_restored(&mut screen, t.rows);
+                    t.screen = "inexact".into();
+                    screen
                 }
-                screen
-            });
-            screen.set_xtversion(&identity);
+                None => ghostty_vt::Terminal::new(t.cols, t.rows, self.history_bytes()),
+            };
+            screen.set_xtversion(&t.identity);
             st.screens.insert(id, screen);
             if !resuming {
                 st.afar_notes.remove(&id);

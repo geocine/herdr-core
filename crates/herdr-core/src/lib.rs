@@ -26,6 +26,7 @@ pub mod releases;
 pub mod remote;
 mod restart;
 mod resume;
+pub mod revive;
 pub mod rpc;
 pub mod runtime;
 pub mod server;
