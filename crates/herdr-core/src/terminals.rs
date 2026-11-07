@@ -363,7 +363,11 @@ impl Registry {
             // An agent lost with its machine comes back resumed; anything else as a plain shell.
             // (The foreground watcher keeps `revive` current, through a shutdown that ends the agent first.)
             t.revive = if pending {
-                t.revive.take().or_else(|| t.foreground.as_ref().and_then(crate::revive::command))
+                t.revive.take().or_else(|| {
+                    let context =
+                        crate::revive::Context { title: &t.title, argv: &t.argv, started_ms: t.program_started_ms };
+                    t.foreground.as_ref().and_then(|f| crate::revive::command(f, &context))
+                })
             } else {
                 None
             };

@@ -127,7 +127,23 @@ impl Core {
             .filter(|t| t.is_live() && t.keep && t.holder.is_none() && (startup || t.restart_after_ms <= now_ms()))
             .map(|t| t.id())
             .collect();
-        for id in ids {
+        // What each comes back in, never two on one conversation: not with each
+        // other, nor with one still running.
+        let running: Vec<(String, Option<Vec<String>>)> = st
+            .reg
+            .terminals
+            .values()
+            .filter(|t| t.is_live() && t.holder.is_some() && !ids.contains(&t.id()))
+            .map(|t| (t.last_cwd.clone().unwrap_or_else(|| t.cwd.clone()), t.revive.clone()))
+            .collect();
+        let mut plan: Vec<(String, Option<Vec<String>>)> = running.clone();
+        plan.extend(ids.iter().map(|id| {
+            let t = &st.reg.terminals[id];
+            (t.last_cwd.clone().unwrap_or_else(|| t.cwd.clone()), t.revive.clone().filter(|_| resume_agents))
+        }));
+        crate::revive::distinct(&mut plan);
+        let plan = plan.split_off(running.len());
+        for (id, (_, revive)) in ids.into_iter().zip(plan) {
             let Some(holder) = st.current() else { break };
             let instance = holder.instance.clone();
             let t = st.reg.terminals.get_mut(&id).expect("pending");
@@ -150,11 +166,10 @@ impl Core {
                 .take()
                 .filter(|_| resume.is_some())
                 .and_then(|old| old.prepare(&self.paths.state, id, &shell, &cwd));
-            let revive = t.revive.take().filter(|_| resume_agents);
             let (launch, argv, cwd) = match attempt {
                 Some((file, argv, cwd)) => (Some(file), argv, cwd),
                 None => {
-                    (None, revive.and_then(|cmd| crate::revive::launch(&shell, &cmd)).unwrap_or_else(|| shell.clone()), cwd)
+                    (None, revive.clone().and_then(|cmd| crate::revive::launch(&shell, &cmd)).unwrap_or_else(|| shell.clone()), cwd)
                 }
             };
             let resuming = launch.is_some();
@@ -166,6 +181,10 @@ impl Core {
             t.resume = resume;
             t.scope = Some(scope);
             t.holder = Some(instance);
+            // A lost agent stays the one to revive until the watcher sees it again (or the grace
+            // runs out): lost again right away, it comes back the same.
+            t.revive = revive;
+            t.revive_gone_ms = None;
             t.argv = if resuming { shell.clone() } else { argv.clone() };
             t.cwd = cwd.clone();
             t.template = None;
