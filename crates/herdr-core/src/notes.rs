@@ -344,13 +344,10 @@ impl Core {
                     return Ok(((Vec::new(), delivered_seqs, stale_seqs), Vec::new()));
                 }
                 let told = kids.iter().map(|id| (*id, st.reg.terminals[id].news)).collect();
-                let bracketed = st.screens.get(&parent).is_some_and(|s| s.dec_mode(2004));
-                let steps = vec![
-                    Step::Write(paste(bracketed, &text.join("\n"))),
-                    Step::Pause(crate::input::PASTE_GAP),
-                    Step::Write(b"\r".to_vec()),
-                ];
-                Ok(((told, delivered_seqs, stale_seqs), steps))
+                let screen = st.screens.get(&parent).expect("live terminal has a screen");
+                // Submitted as `hc send` submits: the parent's template's key and gap.
+                let typed = Step::Write(paste(screen.dec_mode(2004), &text.join("\n")));
+                Ok(((told, delivered_seqs, stale_seqs), crate::input::paste_and_submit(screen, t, typed)?))
             })
             .await;
         let (told, delivered_seqs, stale_seqs) = match typed {

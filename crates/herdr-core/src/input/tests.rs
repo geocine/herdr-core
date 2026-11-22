@@ -204,3 +204,15 @@ fn busy_guard_clears_busy_on_drop() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_paste_is_taken_in_once_drawn_and_quiet_or_after_the_bound() {
+    let wrote = Instant::now();
+    let ms = |n| wrote + Duration::from_millis(n);
+    let most = Duration::from_secs(3);
+    assert!(!settled(wrote, None, ms(1000), most), "not drawn yet");
+    assert!(!settled(wrote, Some(wrote - Duration::from_millis(500)), ms(1000), most), "drawn before the paste");
+    assert!(!settled(wrote, Some(ms(900)), ms(1000), most), "still drawing");
+    assert!(settled(wrote, Some(ms(600)), ms(1000), most), "drawn, then quiet");
+    assert!(settled(wrote, None, ms(3000), most), "never drawn: the bound");
+}
