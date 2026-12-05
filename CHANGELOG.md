@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### New
+- A program that says how to resume itself (OSC 7577, upstream's way) comes back that way; the agents this fork knows (Claude Code, Codex, OpenCode, pi, Grok) still come back to their own conversation as before. Terminals saved by an earlier build of this fork load unchanged.
 - A kept terminal that comes back after a reboot or crash resumes pi and Grok too, and every agent comes back to that terminal's own conversation, so several tabs running one agent in one folder each get theirs back, never another tab's.
   - Codex now resumes the exact thread that tab had (`codex resume <id>`) instead of the folder's last one, on Windows and Linux. On macOS it still resumes the folder's last one, but only when it is the only Codex in that folder.
   - pi started by herdr (brought back, or `hc run pi`) is exact, through a small extension herdr keeps in its own state folder. A pi you start yourself is matched by its session ids and start time. Two started within about a second of each other may come back on a new session instead of theirs, but never on each other's.

@@ -227,7 +227,7 @@ pub(crate) fn finish_reason(killed: bool, stopping: bool, host_shutdown: bool) -
 
 impl Core {
     pub fn start(paths: Paths, info: CoreInfo) -> io::Result<Arc<Core>> {
-        let mut reg: Registry = read_state(&paths.state.join("terminals.json"))?;
+        let mut reg: Registry = crate::revive::read_registry(&paths.state.join("terminals.json"))?;
         crate::resume::prepare_state(&paths.state, &mut reg);
         let docs_path = paths.state.join("docs.json");
         let docs = read_state(&docs_path).unwrap_or_else(|e| {

@@ -35,7 +35,23 @@ impl Terminal {
 // geocine: screens come back through `revive::keep_restored`; upstream's divider stays unused.
 #[allow(dead_code)]
 const RESTORED: &[u8] = b"\x1b[0m\r\n\x1b[2m-- the program above ended; this is a new shell --\x1b[0m\r\n";
+#[allow(dead_code)]
 const RESUMING: &[u8] = b"\x1b[0m\r\n\x1b[2m-- the program above ended; starting it again --\x1b[0m\r\n";
+
+/// What a lost terminal comes back running, and where: the command its program said
+/// resumes it (OSC 7577, its own word: `reported`, as prepared, with its launch file),
+/// else a known agent's resume mode inside the shell (`revive`), else the shell.
+fn comeback<F>(
+    reported: Option<(F, Vec<String>, String)>,
+    revive: Option<&[String]>,
+    shell: &[String],
+    cwd: String,
+) -> (Option<F>, Vec<String>, String) {
+    match reported {
+        Some((file, argv, cwd)) => (Some(file), argv, cwd),
+        None => (None, revive.and_then(|cmd| crate::revive::launch(shell, cmd)).unwrap_or_else(|| shell.to_vec()), cwd),
+    }
+}
 
 impl Core {
     /// Judges kept terminals' own exits once they settle (`finish` queues them).
@@ -220,20 +236,13 @@ impl Core {
                 .unwrap_or_else(|| {
                     env.get("HOME").or_else(|| env.get("USERPROFILE")).cloned().unwrap_or_else(|| "/".into())
                 });
-            // What a lost terminal comes back to: the command its program said resumes it
-            // (OSC 7577, its own word), else a known agent's resume mode inside the shell, else the shell.
             let mut resume = crate::resume::Resume::new(&self.paths.state);
             let attempt = t
                 .resume
                 .take()
                 .filter(|_| resume.is_some())
                 .and_then(|old| old.prepare(&self.paths.state, id, &shell, &cwd));
-            let (launch, argv, cwd) = match attempt {
-                Some((file, argv, cwd)) => (Some(file), argv, cwd),
-                None => {
-                    (None, revive.clone().and_then(|cmd| crate::revive::launch(&shell, &cmd)).unwrap_or_else(|| shell.clone()), cwd)
-                }
-            };
+            let (launch, argv, cwd) = comeback(attempt, revive.as_deref(), &shell, cwd);
             let resuming = launch.is_some();
             let (env, scope) = crate::api::terminal_env(&self, id, &cwd, env, resume.as_ref());
             if let Some(resume) = &mut resume {
@@ -295,6 +304,28 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use crate::terminals::{NewTerminal, Registry};
+
+    #[test]
+    fn a_reported_resume_wins_over_a_known_agent_which_wins_over_the_shell() {
+        let s = |v: &[&str]| v.iter().map(|w| w.to_string()).collect::<Vec<String>>();
+        let shell = s(&["bash", "-l"]);
+        let claude = s(&["claude", "--resume", "8d3c9a1e-0000-4000-8000-000000000001"]);
+        let reported = || Some(("launch-1", s(&["pi", "--session", "x"]), "/pi".to_owned()));
+        // Both: the program's own word, in its folder, never the two at once.
+        let (launch, argv, cwd) = super::comeback(reported(), Some(&claude), &shell, "/w".into());
+        assert_eq!(
+            (launch, argv.as_slice(), cwd.as_str()),
+            (Some("launch-1"), &s(&["pi", "--session", "x"])[..], "/pi")
+        );
+        // Only a known agent: its resume mode inside the shell.
+        let (launch, argv, cwd) = super::comeback(None::<(&str, _, _)>, Some(&claude), &shell, "/w".into());
+        assert_eq!((launch, cwd.as_str()), (None, "/w"));
+        assert_eq!(argv, crate::revive::launch(&shell, &claude).unwrap());
+        assert!(argv.iter().any(|w| w.contains("claude")), "{argv:?}");
+        // Neither: the shell.
+        let (launch, argv, _) = super::comeback(None::<(&str, _, _)>, None, &shell, "/w".into());
+        assert_eq!((launch, argv), (None, shell));
+    }
 
     #[test]
     fn retries_back_off_forever_and_reset_only_after_a_stable_program() {

@@ -396,9 +396,66 @@ fn restored(last: u16, rows: u16) -> Vec<u8> {
     out
 }
 
+/// Reads `terminals.json`. This fork saved the agent to revive as `resume`, a
+/// command (a list), until upstream took that name for its OSC 7577 state (an
+/// object): a list there moves to `revive`, so an existing core's terminals load.
+pub fn read_registry(path: &std::path::Path) -> std::io::Result<crate::terminals::Registry> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(e) => return Err(std::io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+    };
+    let bytes = serde_json::from_slice(&bytes).ok().and_then(migrate).unwrap_or(bytes);
+    serde_json::from_slice(&bytes).map_err(|e| std::io::Error::other(format!("{}: {e}", path.display())))
+}
+
+/// The registry rewritten when any terminal still has the old `resume` list.
+fn migrate(mut reg: serde_json::Value) -> Option<Vec<u8>> {
+    let mut moved = false;
+    for t in reg.get_mut("terminals")?.as_object_mut()?.values_mut() {
+        let Some(t) = t.as_object_mut() else { continue };
+        if t.get("resume").is_some_and(serde_json::Value::is_array) {
+            let cmd = t.remove("resume").expect("checked");
+            t.entry("revive").or_insert(cmd);
+            moved = true;
+        }
+    }
+    moved.then(|| serde_json::to_vec(&reg).ok()).flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_registry_saved_before_upstreams_resume_loads_with_its_agent_to_revive() {
+        let dir = std::env::temp_dir().join(format!("hc-revive-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("terminals.json");
+        let mut saved = crate::terminals::Registry::default();
+        let mut add = || {
+            let t = crate::terminals::NewTerminal { argv: vec!["bash".into()], keep: true, ..Default::default() };
+            saved.create(t, 0).unwrap()
+        };
+        let (claude, codex, plain) = (add(), add(), add());
+        saved.terminals.get_mut(&codex).unwrap().revive = Some(vec!["codex".into(), "resume".into(), "--last".into()]);
+        // As this fork's core before the rename wrote it.
+        let mut old = serde_json::to_value(&saved).unwrap();
+        old["terminals"][claude.to_string()]["resume"] =
+            serde_json::json!(["claude", "--resume", "8d3c9a1e-0000-4000-8000-000000000001"]);
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let reg = read_registry(&path).unwrap();
+        let revive = |n: u32| reg.terminals[&n].revive.clone();
+        assert_eq!(revive(claude).unwrap(), ["claude", "--resume", "8d3c9a1e-0000-4000-8000-000000000001"]);
+        assert!(reg.terminals[&claude].resume.is_none(), "the old list is not upstream's resume");
+        assert_eq!(revive(codex).unwrap(), ["codex", "resume", "--last"], "already migrated: as is");
+        assert_eq!(revive(plain), None);
+        assert_eq!(reg.terminals.len(), 3);
+        assert_eq!(read_registry(&dir.join("missing.json")).unwrap().terminals.len(), 0);
+        std::fs::write(&path, b"{not json").unwrap();
+        assert!(read_registry(&path).is_err(), "a broken file still fails as before");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn fg(name: &str, argv: &[&str]) -> Foreground {
         // No such process.
