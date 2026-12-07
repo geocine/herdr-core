@@ -226,7 +226,7 @@ pub(crate) fn terminal_env(
     let scope = crate::sweep::token();
     env.insert(crate::sweep::VAR.into(), scope.clone());
     // Preserve the requested spelling, including symlinks.
-    env.insert("PWD".into(), cwd.into());
+    env.insert("PWD".into(), crate::platform::pwd(cwd));
     if let Some(resume) = resume {
         env.insert(crate::resume::TOKEN.into(), resume.token().into());
     }

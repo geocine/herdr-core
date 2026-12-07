@@ -183,7 +183,7 @@ pub(crate) fn run_resume(argv: &[String], cwd: &str) -> io::Result<i32> {
         // Command quotes the script path, but cmd.exe still expands percent expressions there.
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    wait_for_program(std::process::Command::new(path).args(&argv[1..]).env("PWD", cwd))
+    wait_for_program(std::process::Command::new(path).args(&argv[1..]).env("PWD", super::pwd(cwd)))
 }
 
 fn wait_for_program(command: &mut std::process::Command) -> io::Result<i32> {

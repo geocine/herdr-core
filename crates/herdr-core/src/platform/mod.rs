@@ -38,6 +38,13 @@ pub(crate) fn resume_env(key: &std::ffi::OsStr) -> bool {
     environment_key_eq(key, crate::resume::TOKEN)
 }
 
+/// `PWD` for a program started in `cwd`. Windows programs ignore it; Git Bash (MSYS) takes it
+/// as is when it names the folder, so `C:\Tools` would reach its prompt, where `\T` is the
+/// time. Forward slashes name the same folder and are the drive form MSYS writes itself.
+pub(crate) fn pwd(cwd: &str) -> String {
+    if cfg!(windows) { cwd.replace('\\', "/") } else { cwd.to_owned() }
+}
+
 pub(crate) fn resume_executable() -> std::io::Result<std::path::PathBuf> {
     let exe = std::env::current_exe()?;
     if exe.is_file() {
@@ -559,3 +566,11 @@ pub mod signal {
 #[cfg(test)]
 #[path = "environment_tests.rs"]
 mod environment_tests;
+
+#[cfg(all(test, windows))]
+#[test]
+fn git_bash_gets_a_pwd_its_prompt_cannot_read_as_escapes() {
+    // `C:\Tools\herdr` in a PS1 prints the time for `\T` and the host for `\h`.
+    assert_eq!(pwd(r"C:\Tools\herdr"), "C:/Tools/herdr");
+    assert_eq!(pwd("D:/PL"), "D:/PL");
+}

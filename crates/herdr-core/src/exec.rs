@@ -89,7 +89,7 @@ fn env(
     if let Some(lang) = crate::locale::for_programs(&env) {
         env.insert("LANG".into(), lang);
     }
-    env.insert("PWD".into(), cwd.into());
+    env.insert("PWD".into(), crate::platform::pwd(cwd));
     env.extend(extra);
     env.retain(|key, _| !crate::platform::resume_env(key.as_ref()));
     env.insert(crate::sweep::VAR.into(), token.into());
