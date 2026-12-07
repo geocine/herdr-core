@@ -7,6 +7,7 @@ use crate::foreground::Foreground;
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
+mod agy;
 mod codex;
 mod grok;
 mod opencode;
@@ -34,6 +35,7 @@ enum Agent {
     OpenCode,
     Pi,
     Grok,
+    Agy,
 }
 
 /// The resume command for the agent in the foreground, if it is one we know.
@@ -52,6 +54,7 @@ pub fn command(f: &Foreground, t: &Context) -> Option<Vec<String>> {
         Agent::OpenCode => return opencode::command(f, t.title),
         Agent::Pi => return pi::command(f, t),
         Agent::Grok => return grok::command(f),
+        Agent::Agy => return agy::command(f),
     };
     Some(words(cmd))
 }
@@ -65,6 +68,7 @@ pub fn interactive_agent(f: &Foreground) -> bool {
         Some(Agent::OpenCode) => opencode::args(&f.argv).is_some(),
         Some(Agent::Pi) => pi::args(&f.argv).is_some(),
         Some(Agent::Grok) => grok::is_app(&f.argv),
+        Some(Agent::Agy) => agy::args(&f.argv).is_some(),
         None => false,
     }
 }
@@ -94,6 +98,8 @@ fn agent(f: &Foreground) -> Option<Agent> {
             Agent::Pi
         } else if program && (is_grok(word) || (base == "agent" && grok::is_own_program(f.pid))) {
             Agent::Grok
+        } else if program && agy::is_agy(word) {
+            Agent::Agy
         } else {
             continue;
         });
@@ -484,6 +490,7 @@ mod tests {
         assert_eq!(agent(&fg("grok.exe", &[r"C:\Users\x\.grok\bin\grok.exe"])), Some(Grok));
         assert_eq!(agent(&fg("agent.exe", &[r"C:\Users\x\.grok\bin\agent.exe"])), Some(Grok));
         assert_eq!(agent(&fg("opencode.exe", &[])), Some(OpenCode));
+        assert_eq!(agent(&fg("agy.exe", &[r"C:\Users\x\AppData\Local\agy\bin\agy.exe"])), Some(Agy));
         assert_eq!(agent(&fg("bash.exe", &["bash", "--login", "-i"])), None);
         assert_eq!(agent(&fg("vim", &["vim", "claude.md"])), None);
         // Short names count only as the program; a bare `agent` only where grok put it.

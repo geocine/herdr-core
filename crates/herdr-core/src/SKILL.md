@@ -314,14 +314,17 @@ paths start at your current folder. Prefer explicit paths for remote work.
   never rerunning a task. It starts in its last folder, under its saved
   screen (saved every 30 s while it prints). It runs the program's OSC 7577
   resume command when it reported one. Otherwise, if Claude Code, Codex,
-  OpenCode, pi or Grok was running, the shell starts it in its resume mode,
-  on that terminal's own conversation, so several in one folder each get
-  theirs back; one with nothing saved yet starts fresh.
+  OpenCode, pi, Grok or Antigravity (agy) was running, the shell starts it in
+  its resume mode, on that terminal's own conversation, so several in one
+  folder each get theirs back; one with nothing saved yet starts fresh.
   `claude --resume <id>` (from `~/.claude/sessions/<pid>.json`).
   `codex resume <id>` (the thread the codex process holds locked in
   `~/.codex/thread-writer-locks`; read from its open files on Windows and
   Linux; on macOS, or for a codex on a shared app server, `codex resume
   --last`).
+  `agy --resume <id>` (the conversation the agy process holds open,
+  `~/.gemini/antigravity-cli/conversations/<id>.db`; else, alone in its
+  folder, the folder's last from agy's `cache/last_conversations.json`).
   `grok --resume <id>` (from `~/.grok/active_sessions.json`; of several open,
   the one opened or given a prompt last, so one switched back to with
   `/resume` counts once it gets a prompt; `grok dashboard` for the dashboard).
